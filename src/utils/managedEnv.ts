@@ -1,18 +1,23 @@
 import { isRemoteManagedSettingsEligible } from '../services/remoteManagedSettings/syncCache.js'
 import { clearCACertsCache } from './caCerts.js'
 import { getGlobalConfig } from './config.js'
-import { isEnvTruthy } from './envUtils.js'
+import { isBareMode, isEnvTruthy } from './envUtils.js'
 import {
   isProviderManagedEnvVar,
   SAFE_ENV_VARS,
 } from './managedEnvConstants.js'
 import { clearMTLSCache } from './mtls.js'
 import { clearProxyCache, configureGlobalAgents } from './proxy.js'
-import { isSettingSourceEnabled } from './settings/constants.js'
+import {
+  isSettingSourceEnabled,
+  type SettingSource,
+} from './settings/constants.js'
 import {
   getSettings_DEPRECATED,
   getSettingsForSource,
 } from './settings/settings.js'
+
+type SettingsEnvSource = SettingSource | 'globalConfig' | 'mergedSettings'
 
 /**
  * `claude ssh` remote: ANTHROPIC_UNIX_SOCKET routes auth through a -R forwarded
@@ -59,6 +64,34 @@ function withoutHostManagedProviderVars(
 }
 
 /**
+ * --bare aims for a hermetic local run: do not inherit provider routing/auth
+ * env from settings files. This avoids stale user-level proxy/base-url config
+ * silently hijacking local API-key sessions. Advanced overrides can still be
+ * passed via the real process environment.
+ */
+function withoutBareModeProviderVars(
+  env: Record<string, string> | undefined,
+  source: SettingsEnvSource,
+): Record<string, string> {
+  if (!env) return {}
+  if (!isBareMode()) {
+    return env
+  }
+  // In bare mode, keep provider-routing/auth env hermetic by default, but
+  // still honor an explicit --settings override for local API-key workflows.
+  if (source === 'flagSettings') {
+    return env
+  }
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (!isProviderManagedEnvVar(key)) {
+      out[key] = value
+    }
+  }
+  return out
+}
+
+/**
  * Snapshot of env keys present before any settings.env is applied — for CCD,
  * these are the keys the desktop host set to orchestrate the subprocess.
  * Settings must not override them (OTEL_LOGS_EXPORTER=console would corrupt
@@ -84,9 +117,13 @@ function withoutCcdSpawnEnvKeys(
  */
 function filterSettingsEnv(
   env: Record<string, string> | undefined,
+  source: SettingsEnvSource,
 ): Record<string, string> {
   return withoutCcdSpawnEnvKeys(
-    withoutHostManagedProviderVars(withoutSSHTunnelVars(env)),
+    withoutBareModeProviderVars(
+      withoutHostManagedProviderVars(withoutSSHTunnelVars(env)),
+      source,
+    ),
   )
 }
 
@@ -133,7 +170,10 @@ export function applySafeConfigEnvironmentVariables(): void {
   // Global config (~/.claude.json) is user-controlled. In CCD mode,
   // filterSettingsEnv strips keys that were in the spawn env snapshot so
   // the desktop host's operational vars (OTEL, etc.) are not overridden.
-  Object.assign(process.env, filterSettingsEnv(getGlobalConfig().env))
+  Object.assign(
+    process.env,
+    filterSettingsEnv(getGlobalConfig().env, 'globalConfig'),
+  )
 
   // Apply ALL env vars from trusted setting sources, policySettings last.
   // Gate on isSettingSourceEnabled so SDK settingSources: [] (isolation mode)
@@ -144,7 +184,7 @@ export function applySafeConfigEnvironmentVariables(): void {
     if (!isSettingSourceEnabled(source)) continue
     Object.assign(
       process.env,
-      filterSettingsEnv(getSettingsForSource(source)?.env),
+      filterSettingsEnv(getSettingsForSource(source)?.env, source),
     )
   }
 
@@ -158,7 +198,10 @@ export function applySafeConfigEnvironmentVariables(): void {
 
   Object.assign(
     process.env,
-    filterSettingsEnv(getSettingsForSource('policySettings')?.env),
+    filterSettingsEnv(
+      getSettingsForSource('policySettings')?.env,
+      'policySettings',
+    ),
   )
 
   // Apply only safe env vars from the fully-merged settings (which includes
@@ -169,7 +212,10 @@ export function applySafeConfigEnvironmentVariables(): void {
   // unchanged (it has the highest merge priority in both loops) — except
   // provider-routing vars, which filterSettingsEnv strips from every source
   // when CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST is set.
-  const settingsEnv = filterSettingsEnv(getSettings_DEPRECATED()?.env)
+  const settingsEnv = filterSettingsEnv(
+    getSettings_DEPRECATED()?.env,
+    'mergedSettings',
+  )
   for (const [key, value] of Object.entries(settingsEnv)) {
     if (SAFE_ENV_VARS.has(key.toUpperCase())) {
       process.env[key] = value
@@ -185,9 +231,15 @@ export function applySafeConfigEnvironmentVariables(): void {
  * dangerous environment variables such as LD_PRELOAD, PATH, etc.
  */
 export function applyConfigEnvironmentVariables(): void {
-  Object.assign(process.env, filterSettingsEnv(getGlobalConfig().env))
+  Object.assign(
+    process.env,
+    filterSettingsEnv(getGlobalConfig().env, 'globalConfig'),
+  )
 
-  Object.assign(process.env, filterSettingsEnv(getSettings_DEPRECATED()?.env))
+  Object.assign(
+    process.env,
+    filterSettingsEnv(getSettings_DEPRECATED()?.env, 'mergedSettings'),
+  )
 
   // Clear caches so agents are rebuilt with the new env vars
   clearCACertsCache()
