@@ -50,6 +50,72 @@ This repository contains a mirrored `src/` snapshot for research and analysis.
 
 ---
 
+## Local Runnable Branch
+
+This fork also includes a **local runnable CLI build** that reconstructs enough of the original project to boot the terminal UI and run against an Anthropic-compatible provider.
+
+### What works
+
+- interactive CLI startup with welcome screen and input box
+- `--help` / `--version`
+- local API-key mode with custom `ANTHROPIC_BASE_URL`
+- custom model IDs such as `glm-5`
+
+### Quick Start
+
+Install Bun first, then in the repository root:
+
+```bash
+export PATH="$HOME/.bun/bin:$PATH"
+bun install
+cp .claude/settings.local.example.json .claude/settings.local.json
+```
+
+Edit `.claude/settings.local.json` and fill in your provider settings.
+Use `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` according to your provider; most Anthropic-compatible gateways only need one of them:
+
+```json
+{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "YOUR_PROVIDER_KEY",
+    "ANTHROPIC_BASE_URL": "https://your-provider.example/apps/anthropic",
+    "ANTHROPIC_MODEL": "glm-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-5",
+    "ANTHROPIC_REASONING_MODEL": "glm-5"
+  }
+}
+```
+
+Then start the local runnable build:
+
+```bash
+bun run --silent start
+```
+
+This default entrypoint enables:
+
+- `--bare` for local API-key-first auth
+- `--settings ./.claude/settings.local.json`
+- fullscreen/no-flicker terminal mode for a more Claude-Code-like UI
+
+### Verification
+
+```bash
+bun run --silent start -- --version
+bun run --silent cli:local -- --print "hello"
+```
+
+### Notes
+
+- `.claude/settings.local.json` is gitignored and intended for local secrets only.
+- Use either `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`; you usually do not need both.
+- Prefer an **Anthropic-compatible** endpoint for this forked CLI path.
+- If you only want to test a provider without entering the interactive UI, use `--print`.
+
+---
+
 ## Directory Structure
 
 ```text
